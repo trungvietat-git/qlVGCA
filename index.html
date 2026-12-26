@@ -11,12 +11,30 @@
     h2 { color: #0b5394; text-align: center; font-size: 20px; margin: 0 0 4px; }
     .subtitle { text-align: center; color: #666; font-size: 13px; margin-bottom: 18px; }
     label { font-weight: 600; display: block; margin-top: 12px; color: #333; font-size: 14px; }
-    select, input[type="text"], input[type="password"] {
+    input[type="text"], input[type="password"] {
       width: 100%; padding: 11px 12px; margin-top: 5px; border: 1px solid #d0d7de;
       border-radius: 8px; font-size: 15px; outline: none; transition: border-color 0.2s;
     }
-    select:focus, input:focus { border-color: #0b5394; }
+    input:focus { border-color: #0b5394; }
     input[readonly] { background: #f6f8fa; color: #444; }
+
+    /* Giao diện ô tìm kiếm gợi ý (Autocomplete) */
+    .search-wrap { position: relative; }
+    .suggestions {
+      position: absolute; top: 100%; left: 0; right: 0; background: #fff;
+      border: 1px solid #d0d7de; border-top: none; border-radius: 0 0 8px 8px;
+      max-height: 220px; overflow-y: auto; z-index: 1000;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.1); display: none;
+    }
+    .suggestion-item {
+      padding: 10px 12px; cursor: pointer; font-size: 15px; border-bottom: 1px solid #f0f0f0;
+    }
+    .suggestion-item:last-child { border-bottom: none; }
+    .suggestion-item:hover, .suggestion-item.active {
+      background: #e7f1ff; color: #0b5394; font-weight: 600;
+    }
+    .suggestion-empty { padding: 10px 12px; color: #888; font-size: 14px; font-style: italic; }
+
     .upload-box {
       margin-top: 8px; padding: 12px; border: 2px dashed #b6d4fe; border-radius: 8px;
       background: #f8fbff; text-align: center;
@@ -47,12 +65,14 @@
   <h2>Quản Lý Mã Phục Hồi VGCA</h2>
   <div class="subtitle">Trường THCS An Thạnh</div>
 
-  <!-- Bước 1: Chọn tên & xác thực 4 số cuối CCCD -->
+  <!-- Bước 1: Gõ tìm tên & xác thực 4 số cuối CCCD -->
   <div id="authStep">
-    <label for="teacherSelect">1. Chọn Họ và Tên giáo viên:</label>
-    <select id="teacherSelect">
-      <option value="">-- Đang tải danh sách... --</option>
-    </select>
+    <label for="teacherSearch">1. Nhập hoặc chọn Họ và Tên giáo viên:</label>
+    <div class="search-wrap">
+      <input type="text" id="teacherSearch" placeholder="Đang tải danh sách..." autocomplete="off" disabled>
+      <input type="hidden" id="selectedRowIndex">
+      <div id="suggestionsList" class="suggestions"></div>
+    </div>
 
     <label for="last4Input">2. Nhập 4 số cuối CCCD để xác nhận:</label>
     <input type="password" id="last4Input" maxlength="4" inputmode="numeric" placeholder="Ví dụ: 3691">
@@ -97,43 +117,153 @@
 
 <script>
   // DÁN ĐƯỜNG LINK WEB APP URL CỦA THẦY VÀO ĐÂY
-  const API_URL = "https://script.google.com/macros/s/AKfycbw5cH2LGYD9W8oagxGqiYGL6SfM5ePZGkTfUQC7c9FkINvwKXchaM3MasZEiJ85Ps_QYw/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbw5cH2LGYD9W8oagxGqiYGL6SfM5ePZGkTfUQC7c9FkINvwKXchaM3MasZEiJ85Ps_QYw/exec";
+
+  let allTeachers = [];
+  let filteredTeachers = [];
+  let activeIndex = -1;
 
   let currentRowIndex = null;
   let currentLast4 = "";
   let selectedImageBase64 = "";
   let selectedImageMime = "image/jpeg";
 
+  const searchInput = document.getElementById('teacherSearch');
+  const hiddenRowInput = document.getElementById('selectedRowIndex');
+  const suggestionsBox = document.getElementById('suggestionsList');
+
+  // Chuyển tiếng Việt có dấu sang không dấu để tìm kiếm linh hoạt
+  function removeVietnameseTones(str) {
+    return str
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase();
+  }
+
+  // Tải danh sách giáo viên khi mở trang
   window.onload = function () {
     fetch(API_URL)
       .then(res => res.json())
       .then(res => {
-        const select = document.getElementById('teacherSelect');
         if (res.status === "success") {
-          select.innerHTML = '<option value="">-- Chọn tên của bạn --</option>';
-          res.data.forEach(gv => {
-            const opt = document.createElement('option');
-            opt.value = gv.rowIndex;
-            opt.textContent = gv.hoTen;
-            select.appendChild(opt);
-          });
+          allTeachers = res.data;
+          searchInput.disabled = false;
+          searchInput.placeholder = "Gõ tên để tìm (ví dụ: Việt, Ngoan...)";
         } else {
-          select.innerHTML = '<option value="">-- Lỗi tải danh sách --</option>';
+          searchInput.placeholder = "Lỗi tải danh sách";
           showStatus(res.message, "error");
         }
       })
       .catch(() => {
-        document.getElementById('teacherSelect').innerHTML = '<option value="">-- Lỗi kết nối --</option>';
+        searchInput.placeholder = "Lỗi kết nối máy chủ";
         showStatus("Không kết nối được máy chủ Google Sheets.", "error");
       });
   };
 
+  // Lọc và hiển thị danh sách gợi ý
+  function renderSuggestions(keyword) {
+    const cleanKey = removeVietnameseTones(keyword.trim());
+    filteredTeachers = cleanKey
+      ? allTeachers.filter(gv => removeVietnameseTones(gv.hoTen).includes(cleanKey))
+      : allTeachers;
+
+    activeIndex = -1;
+    suggestionsBox.innerHTML = '';
+
+    if (filteredTeachers.length === 0) {
+      suggestionsBox.innerHTML = '<div class="suggestion-empty">Không tìm thấy giáo viên phù hợp</div>';
+    } else {
+      filteredTeachers.forEach((gv, idx) => {
+        const div = document.createElement('div');
+        div.className = 'suggestion-item';
+        div.textContent = gv.hoTen;
+        div.onclick = function () {
+          selectTeacher(gv);
+        };
+        suggestionsBox.appendChild(div);
+      });
+    }
+    suggestionsBox.style.display = 'block';
+  }
+
+  function selectTeacher(gv) {
+    searchInput.value = gv.hoTen;
+    hiddenRowInput.value = gv.rowIndex;
+    suggestionsBox.style.display = 'none';
+    document.getElementById('last4Input').focus();
+  }
+
+  // Sự kiện khi gõ vào ô tên
+  searchInput.addEventListener('input', function () {
+    hiddenRowInput.value = ""; // Xóa lựa chọn cũ nếu người dùng sửa lại chữ
+    renderSuggestions(this.value);
+  });
+
+  // Sự kiện khi bấm vào ô tên thì hiện danh sách luôn
+  searchInput.addEventListener('focus', function () {
+    if (allTeachers.length > 0) {
+      renderSuggestions(this.value);
+    }
+  });
+
+  // Hỗ trợ phím mũi tên Lên / Xuống / Enter
+  searchInput.addEventListener('keydown', function (e) {
+    const items = suggestionsBox.querySelectorAll('.suggestion-item');
+    if (suggestionsBox.style.display !== 'block' || items.length === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeIndex = (activeIndex + 1) % items.length;
+      updateActiveItem(items);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeIndex = (activeIndex - 1 + items.length) % items.length;
+      updateActiveItem(items);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIndex >= 0) {
+        selectTeacher(filteredTeachers[activeIndex]);
+      } else if (filteredTeachers.length === 1) {
+        selectTeacher(filteredTeachers[0]);
+      }
+    }
+  });
+
+  function updateActiveItem(items) {
+    items.forEach((item, i) => {
+      item.classList.toggle('active', i === activeIndex);
+      if (i === activeIndex) {
+        item.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  }
+
+  // Đóng danh sách gợi ý khi bấm ra ngoài
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('.search-wrap')) {
+      suggestionsBox.style.display = 'none';
+    }
+  });
+
   function verifyTeacher() {
-    const rowIndex = document.getElementById('teacherSelect').value;
+    let rowIndex = hiddenRowInput.value;
+    // Nếu người dùng gõ đúng chính xác tên mà quên bấm vào dòng gợi ý thì tự khớp
+    if (!rowIndex && searchInput.value.trim()) {
+      const exact = allTeachers.find(
+        gv => removeVietnameseTones(gv.hoTen) === removeVietnameseTones(searchInput.value.trim())
+      );
+      if (exact) {
+        rowIndex = exact.rowIndex;
+        hiddenRowInput.value = exact.rowIndex;
+      }
+    }
+
     const last4 = document.getElementById('last4Input').value.trim();
     const btn = document.getElementById('verifyBtn');
 
-    if (!rowIndex) return showStatus("Vui lòng chọn tên giáo viên.", "error");
+    if (!rowIndex) return showStatus("Vui lòng chọn đúng tên giáo viên từ danh sách gợi ý.", "error");
     if (last4.length !== 4 || !/^\d{4}$/.test(last4)) {
       return showStatus("Vui lòng nhập đúng 4 chữ số cuối CCCD.", "error");
     }
@@ -277,10 +407,13 @@
     currentRowIndex = null;
     currentLast4 = "";
     clearImageSelection();
+    searchInput.value = "";
+    hiddenRowInput.value = "";
     document.getElementById('last4Input').value = "";
     document.getElementById('infoStep').classList.add('hidden');
     document.getElementById('authStep').classList.remove('hidden');
     hideStatus();
+    searchInput.focus();
   }
 
   function showStatus(msg, type) {
