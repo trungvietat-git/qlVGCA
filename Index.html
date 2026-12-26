@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Quản lý Mã Phục Hồi VGCA</title>
+  <style>
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
+    body { background: #f0f2f5; margin: 0; padding: 16px; display: flex; justify-content: center; align-items: flex-start; min-height: 100vh; }
+    .card { background: #fff; padding: 22px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.08); width: 100%; max-width: 460px; }
+    h2 { color: #0b5394; text-align: center; font-size: 20px; margin: 0 0 4px; }
+    .subtitle { text-align: center; color: #666; font-size: 13px; margin-bottom: 18px; }
+    label { font-weight: 600; display: block; margin-top: 12px; color: #333; font-size: 14px; }
+    select, input[type="text"], input[type="password"] {
+      width: 100%; padding: 11px 12px; margin-top: 5px; border: 1px solid #d0d7de;
+      border-radius: 8px; font-size: 15px; outline: none; transition: border-color 0.2s;
+    }
+    select:focus, input:focus { border-color: #0b5394; }
+    input[readonly] { background: #f6f8fa; color: #444; }
+    .upload-box {
+      margin-top: 8px; padding: 12px; border: 2px dashed #b6d4fe; border-radius: 8px;
+      background: #f8fbff; text-align: center;
+    }
+    input[type="file"] { width: 100%; font-size: 14px; margin-top: 4px; }
+    #previewWrap { margin-top: 10px; display: none; }
+    #previewImg { max-width: 100%; max-height: 220px; border-radius: 8px; border: 1px solid #ddd; }
+    button {
+      width: 100%; padding: 12px; margin-top: 16px; border: none; border-radius: 8px;
+      font-size: 15px; font-weight: 600; cursor: pointer; transition: background 0.2s;
+    }
+    .btn-primary { background: #0b5394; color: #fff; }
+    .btn-primary:hover { background: #073763; }
+    .btn-success { background: #198754; color: #fff; }
+    .btn-success:hover { background: #146c43; }
+    .btn-outline { background: transparent; color: #555; border: 1px solid #ccc; margin-top: 10px; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .hidden { display: none; }
+    .meta { font-size: 12px; color: #666; margin-top: 5px; word-break: break-word; }
+    #statusMsg { margin-top: 14px; text-align: center; font-size: 14px; font-weight: 600; padding: 10px; border-radius: 6px; }
+    .success { color: #0f5132; background: #d1e7dd; }
+    .error { color: #842029; background: #f8d7da; }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <h2>Quản Lý Mã Phục Hồi VGCA</h2>
+  <div class="subtitle">Trường THCS An Thạnh</div>
+
+  <!-- Bước 1: Chọn tên & xác thực 4 số cuối CCCD -->
+  <div id="authStep">
+    <label for="teacherSelect">1. Chọn Họ và Tên giáo viên:</label>
+    <select id="teacherSelect">
+      <option value="">-- Đang tải danh sách... --</option>
+    </select>
+
+    <label for="last4Input">2. Nhập 4 số cuối CCCD để xác nhận:</label>
+    <input type="password" id="last4Input" maxlength="4" inputmode="numeric" placeholder="Ví dụ: 3691">
+
+    <button id="verifyBtn" class="btn-primary" onclick="verifyTeacher()">Xác nhận & Xem thông tin</button>
+  </div>
+
+  <!-- Bước 2: Xem thông tin, nhập mã số & chụp ảnh -->
+  <div id="infoStep" class="hidden">
+    <label>Họ và tên:</label>
+    <input type="text" id="hoTenBox" readonly>
+
+    <label>Số CCCD:</label>
+    <input type="text" id="cccdBox" readonly>
+
+    <label>Email nhận mail từ VGCA:</label>
+    <input type="text" id="emailBox" readonly>
+
+    <label>Số điện thoại:</label>
+    <input type="text" id="sdtBox" readonly>
+
+    <label for="recoveryBox">Mã phục hồi (bằng số):</label>
+    <input type="text" id="recoveryBox" placeholder="Nhập mã phục hồi VGCA...">
+
+    <label for="photoInput">Chụp ảnh / Tải ảnh mã phục hồi:</label>
+    <div class="upload-box">
+      <input type="file" id="photoInput" accept="image/*" capture="environment" onchange="handleImageSelect(event)">
+      <div class="meta" id="currentPhotoText">Chưa chọn ảnh mới</div>
+      <div id="previewWrap">
+        <img id="previewImg" alt="Xem trước ảnh mã phục hồi">
+      </div>
+    </div>
+
+    <div class="meta" id="lastUpdatedText"></div>
+
+    <button id="saveBtn" class="btn-success" onclick="saveRecovery()">Lưu thông tin & Ảnh</button>
+    <button class="btn-outline" onclick="resetForm()">Chọn giáo viên khác</button>
+  </div>
+
+  <div id="statusMsg" class="hidden"></div>
+</div>
+
+<script>
+  // DÁN ĐƯỜNG LINK WEB APP URL CỦA THẦY VÀO ĐÂY
+  const API_URL = "https://script.google.com/macros/s/AKfycbw5cH2LGYD9W8oagxGqiYGL6SfM5ePZGkTfUQC7c9FkINvwKXchaM3MasZEiJ85Ps_QYw/exec";
+
+  let currentRowIndex = null;
+  let currentLast4 = "";
+  let selectedImageBase64 = "";
+  let selectedImageMime = "image/jpeg";
+
+  window.onload = function () {
+    fetch(API_URL)
+      .then(res => res.json())
+      .then(res => {
+        const select = document.getElementById('teacherSelect');
+        if (res.status === "success") {
+          select.innerHTML = '<option value="">-- Chọn tên của bạn --</option>';
+          res.data.forEach(gv => {
+            const opt = document.createElement('option');
+            opt.value = gv.rowIndex;
+            opt.textContent = gv.hoTen;
+            select.appendChild(opt);
+          });
+        } else {
+          select.innerHTML = '<option value="">-- Lỗi tải danh sách --</option>';
+          showStatus(res.message, "error");
+        }
+      })
+      .catch(() => {
+        document.getElementById('teacherSelect').innerHTML = '<option value="">-- Lỗi kết nối --</option>';
+        showStatus("Không kết nối được máy chủ Google Sheets.", "error");
+      });
+  };
+
+  function verifyTeacher() {
+    const rowIndex = document.getElementById('teacherSelect').value;
+    const last4 = document.getElementById('last4Input').value.trim();
+    const btn = document.getElementById('verifyBtn');
+
+    if (!rowIndex) return showStatus("Vui lòng chọn tên giáo viên.", "error");
+    if (last4.length !== 4 || !/^\d{4}$/.test(last4)) {
+      return showStatus("Vui lòng nhập đúng 4 chữ số cuối CCCD.", "error");
+    }
+
+    hideStatus();
+    btn.disabled = true;
+    btn.innerText = "Đang kiểm tra...";
+
+    fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "verify",
+        rowIndex: Number(rowIndex),
+        last4CCCD: last4
+      })
+    })
+    .then(res => res.json())
+    .then(res => {
+      btn.disabled = false;
+      btn.innerText = "Xác nhận & Xem thông tin";
+      if (res.status === "success") {
+        currentRowIndex = Number(rowIndex);
+        currentLast4 = last4;
+        clearImageSelection();
+
+        document.getElementById('hoTenBox').value = res.data.hoTen;
+        document.getElementById('cccdBox').value = res.data.cccd;
+        document.getElementById('emailBox').value = res.data.email;
+        document.getElementById('sdtBox').value = res.data.sdt;
+        document.getElementById('recoveryBox').value = res.data.maPhucHoi;
+        document.getElementById('currentPhotoText').innerText = res.data.anhHienTai
+          ? "Ảnh hiện có: " + res.data.anhHienTai
+          : "Hiện chưa có ảnh trên hệ thống";
+        document.getElementById('lastUpdatedText').innerText = "Cập nhật lần cuối: " + res.data.capNhat;
+
+        document.getElementById('authStep').classList.add('hidden');
+        document.getElementById('infoStep').classList.remove('hidden');
+      } else {
+        showStatus(res.message, "error");
+      }
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerText = "Xác nhận & Xem thông tin";
+      showStatus("Lỗi kết nối mạng, vui lòng thử lại.", "error");
+    });
+  }
+
+  // Đọc & tự động nén ảnh xuống tối đa 1280px để gửi nhanh và nhẹ
+  function handleImageSelect(event) {
+    const file = event.target.files[0];
+    if (!file) {
+      clearImageSelection();
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = function (e) {
+      const img = new Image();
+      img.onload = function () {
+        const maxDim = 1280;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+          else { w = Math.round(w * maxDim / h); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        selectedImageBase64 = dataUrl.split(',')[1];
+        selectedImageMime = 'image/jpeg';
+
+        document.getElementById('previewImg').src = dataUrl;
+        document.getElementById('previewWrap').style.display = 'block';
+        document.getElementById('currentPhotoText').innerText = "Đã chọn ảnh mới sẵn sàng gửi";
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function saveRecovery() {
+    const maPhucHoi = document.getElementById('recoveryBox').value.trim();
+    const btn = document.getElementById('saveBtn');
+
+    if (!maPhucHoi && !selectedImageBase64) {
+      return showStatus("Vui lòng nhập mã phục hồi hoặc chụp/chọn ảnh trước khi lưu.", "error");
+    }
+
+    hideStatus();
+    btn.disabled = true;
+    btn.innerText = selectedImageBase64 ? "Đang tải ảnh & lưu..." : "Đang lưu...";
+
+    fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify({
+        action: "save",
+        rowIndex: currentRowIndex,
+        last4CCCD: currentLast4,
+        maPhucHoi: maPhucHoi,
+        imageBase64: selectedImageBase64,
+        imageMime: selectedImageMime
+      })
+    })
+    .then(res => res.json())
+    .then(res => {
+      btn.disabled = false;
+      btn.innerText = "Lưu thông tin & Ảnh";
+      if (res.status === "success") {
+        showStatus(res.message, "success");
+        document.getElementById('lastUpdatedText').innerText = "Cập nhật lần cuối: " + res.capNhat;
+        if (res.anhHienTai) {
+          document.getElementById('currentPhotoText').innerText = "Đã lưu: " + res.anhHienTai;
+        }
+        clearImageSelection();
+      } else {
+        showStatus(res.message, "error");
+      }
+    })
+    .catch(() => {
+      btn.disabled = false;
+      btn.innerText = "Lưu thông tin & Ảnh";
+      showStatus("Lỗi kết nối khi lưu, vui lòng thử lại.", "error");
+    });
+  }
+
+  function clearImageSelection() {
+    selectedImageBase64 = "";
+    document.getElementById('photoInput').value = "";
+    document.getElementById('previewWrap').style.display = 'none';
+    document.getElementById('previewImg').src = "";
+  }
+
+  function resetForm() {
+    currentRowIndex = null;
+    currentLast4 = "";
+    clearImageSelection();
+    document.getElementById('last4Input').value = "";
+    document.getElementById('infoStep').classList.add('hidden');
+    document.getElementById('authStep').classList.remove('hidden');
+    hideStatus();
+  }
+
+  function showStatus(msg, type) {
+    const el = document.getElementById('statusMsg');
+    el.innerText = msg;
+    el.className = type;
+  }
+
+  function hideStatus() {
+    const el = document.getElementById('statusMsg');
+    el.className = "hidden";
+    el.innerText = "";
+  }
+</script>
+
+</body>
+</html>
